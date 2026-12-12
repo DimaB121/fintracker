@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<title>ФинТрекер</title>
+<script src="https://telegram.org/js/telegram-web-app.js"></script>
+<style>
+:root{--bg:#fff;--fg:#000;--mut:#666}
+@media(prefers-color-scheme:dark){:root{--bg:#000;--fg:#fff;--mut:#aaa}}
+*{box-sizing:border-box}
+body{margin:0;padding:12px;background:var(--bg);color:var(--fg);font:16px system-ui,sans-serif}
+button,input,select{font:inherit;color:var(--fg);background:var(--bg);border:2px solid var(--fg);border-radius:0;padding:10px}
+button{cursor:pointer}
+button.on{background:var(--fg);color:var(--bg)}
+input[type=checkbox]{width:auto;margin-right:8px}
+label{display:block;margin:8px 0}
+.row{display:flex;gap:8px;margin:8px 0}
+.row>*{flex:1;min-width:0}
+.box{border:2px solid var(--fg);padding:10px;margin:8px 0}
+.w{width:100%;margin-top:8px}
+.mut{color:var(--mut);font-size:14px}
+.li{display:flex;justify-content:space-between;align-items:center;gap:8px;padding:6px 0;border-bottom:1px solid var(--mut)}
+.li button{padding:2px 8px;margin-left:8px}
+.wrap{overflow-x:auto}
+table{border-collapse:collapse;width:100%}
+td,th{border:1px solid var(--fg);padding:0}
+th{padding:8px;text-align:left}
+td input{width:100%;border:0;padding:8px;min-width:100px}
+td button{border:0;padding:8px}
+.hide{display:none}
+</style>
+</head>
+<body>
+
+<div class="row">
+  <button id="mHome" class="on">Дом</button>
+  <button id="mBiz">Бизнес</button>
+</div>
+
+<!-- ===== ДОМАШНИЕ ВЫЧИСЛЕНИЯ ===== -->
+<div id="home">
+  <div class="row" id="pTabs">
+    <button data-p="day" class="on">День</button>
+    <button data-p="month">Месяц</button>
+    <button data-p="year">Год</button>
+  </div>
+  <div class="row">
+    <input type="date" id="date">
+    <input type="number" id="startDay" min="1" max="28" placeholder="День расчёта (1–28)" class="hide">
+  </div>
+  <div class="box">
+    <div id="sumRange" class="mut"></div>
+    <div id="sumTotal"></div>
+    <div id="sumAvg"></div>
+    <div id="sumSaved" class="mut"></div>
+  </div>
+
+  <button id="addBtn" class="w">+ Добавить транзакцию</button>
+  <div id="form" class="box hide">
+    <input id="tName" class="w" placeholder="Название">
+    <input id="tSum" class="w" type="number" inputmode="decimal" placeholder="Сумма">
+    <input id="tGroup" class="w" list="groupsList" placeholder="Группа (еда, транспорт…)">
+    <datalist id="groupsList"></datalist>
+    <select id="tRec" class="w">
+      <option value="">Разовая трата</option>
+      <option value="day">Постоянная: каждый день</option>
+      <option value="month">Постоянная: каждый месяц</option>
+      <option value="year">Постоянная: каждый год</option>
+    </select>
+    <label><input type="checkbox" id="tSaved">Трата из отложенных денег</label>
+    <label><input type="checkbox" id="tLoan">Это займ</label>
+    <div id="loanBox" class="hide">
+      <label><input type="checkbox" id="tLimit">Займ ограничен по времени</label>
+      <input type="date" id="tUntil" class="w hide">
+    </div>
+    <button id="saveTx" class="on w">Сохранить</button>
+  </div>
+
+  <h3>По группам</h3>
+  <div id="groups"></div>
+  <h3>Все расходы</h3>
+  <div id="list"></div>
+</div>
+
+<!-- ===== ДЛЯ БИЗНЕСА ===== -->
+<div id="biz" class="hide">
+  <div class="row">
+    <button id="bNew">Создать таблицу</button>
+    <button id="bList">Мои таблицы</button>
+  </div>
+  <div id="bBody"></div>
+</div>
+
+<script>
+const tg = window.Telegram && Telegram.WebApp;
+if (tg) { tg.ready(); tg.expand(); }
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
+const money = n => Math.round(n * 100) / 100 + ' ₽';
+const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
+const parse = s => new Date(s + 'T00:00:00');
+const fmt = d => d.toLocaleDateString('ru-RU');
+
+// ---------- хранилище (пока в памяти телефона, потом заменим на SQLite) ----------
+let S;
+try { S = JSON.parse(localStorage.getItem('ft')); } catch (e) {}
+S = S || { tx: [], tables: [], startDay: 1 };
+const save = () => { try { localStorage.setItem('ft', JSON.stringify(S)); } catch (e) {} };
+
+// ---------- переключение Дом / Бизнес ----------
+function tab(home) {
+  $('home').classList.toggle('hide', !home);
+  $('biz').classList.toggle('hide', home);
+  $('mHome').classList.toggle('on', home);
+  $('mBiz').classList.toggle('on', !home);
+}
+$('mHome').onclick = () => tab(true);
+$('mBiz').onclick = () => tab(false);
+
+// ---------- ДОМ: периоды ----------
+let P = 'day';
+
+// границы выбранного периода [начало, конец]
+function range(p, s) {
+  const d = parse(s), y = d.getFullYear(), m = d.getMonth();
+  if (p === 'day') return [d, d];
+  if (p === 'year') return [new Date(y, 0, 1), new Date(y, 11, 31)];
+  const k = S.startDay;                                  // день расчёта месяца
+  const a = new Date(y, d.getDate() >= k ? m : m - 1, k);
+  const b = new Date(a.getFullYear(), a.getMonth() + 1, k - 1);
+  return [a, b];
+}
+
+// все даты, когда транзакция t сработала внутри [a, b]
+function occ(t, a, b) {
+  const start = parse(t.date), r = [];
+  const rec = t.loan ? 'month' : t.rec;                  // займ = ежемесячный платёж
+  if (!rec) { if (start >= a && start <= b) r.push(start); return r; }
+  let end = b;
+  if (t.until && parse(t.until) < end) end = parse(t.until);   // срок займа закончился -> трата «удаляется сама»
+  for (let i = 0; ; i++) {
+    const d = new Date(
+      start.getFullYear() + (rec === 'year' ? i : 0),
+      start.getMonth() + (rec === 'month' ? i : 0),
+      start.getDate() + (rec === 'day' ? i : 0));
+    if (d > end) break;
+    if (d >= a) r.push(d);
+  }
+  return r;
+}
+
+// средний расход: сумма по всем периодам, где были траты / число таких периодов
+function avg(p) {
+  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const sums = {};
+  S.tx.filter(t => !t.saved).forEach(t => occ(t, new Date(2000, 0, 1), today).forEach(d => {
+    const k = p === 'day' ? iso(d) : p === 'year' ? d.getFullYear() : iso(range('month', iso(d))[0]);
+    sums[k] = (sums[k] || 0) + t.sum;
+  }));
+  const v = Object.values(sums);
+  return v.length ? v.reduce((x, y) => x + y, 0) / v.length : 0;
+}
+
+function render() {
+  const s = $('date').value || iso(new Date());
+  const [a, b] = range(P, s);
+  const items = [], savedItems = [];
+  S.tx.forEach(t => occ(t, a, b).forEach(d => (t.saved ? savedItems : items).push({ t, d })));
+  const total = items.reduce((x, i) => x + i.t.sum, 0);
+  const saved = savedItems.reduce((x, i) => x + i.t.sum, 0);
+  const nm = { day: 'день', month: 'месяц', year: 'год' }[P];
+
+  $('sumRange').textContent = P === 'day' ? fmt(a) : fmt(a) + ' — ' + fmt(b);
+  $('sumTotal').textContent = 'Расходы за ' + nm + ': ' + money(total);
+  $('sumAvg').textContent = 'Средний расход за ' + nm + ': ' + money(avg(P));
+  $('sumSaved').textContent = 'Из отложенных денег: ' + money(saved);
+
+  const g = {};
+  items.forEach(i => { const k = i.t.group || 'Без группы'; g[k] = (g[k] || 0) + i.t.sum; });
+  $('groups').innerHTML = Object.entries(g).map(([k, v]) =>
+    `<div class="li"><span>${esc(k)}</span><b>${money(v)}</b></div>`).join('') || '<div class="mut">Пока пусто</div>';
+
+  items.sort((x, y) => y.d - x.d);
+  $('list').innerHTML = items.map(i => {
+    const tag = i.t.loan ? ' (займ)' : i.t.rec ? ' (повтор)' : '';
+    return `<div class="li"><span>${fmt(i.d)} · ${esc(i.t.name)}${tag}</span>
+      <span>${money(i.t.sum)}<button data-del="${i.t.id}">×</button></span></div>`;
+  }).join('') || '<div class="mut">Расходов нет</div>';
+
+  $('groupsList').innerHTML = [...new Set(S.tx.map(t => t.group).filter(Boolean))]
+    .map(x => `<option value="${esc(x)}">`).join('');
+}
+
+$('pTabs').onclick = e => {
+  if (!e.target.dataset.p) return;
+  P = e.target.dataset.p;
+  [...$('pTabs').children].forEach(b => b.classList.toggle('on', b === e.target));
+  $('startDay').classList.toggle('hide', P !== 'month');
+  render();
+};
+$('date').onchange = render;
+$('startDay').onchange = e => {
+  S.startDay = Math.min(28, Math.max(1, +e.target.value || 1));
+  e.target.value = S.startDay; save(); render();
+};
+$('list').onclick = e => {
+  const id = e.target.dataset.del;
+  if (id && confirm('Удалить трату?')) { S.tx = S.tx.filter(t => t.id != id); save(); render(); }
+};
+
+// ---------- ДОМ: форма добавления транзакции ----------
+$('addBtn').onclick = () => $('form').classList.toggle('hide');
+$('tLoan').onchange = e => {
+  $('loanBox').classList.toggle('hide', !e.target.checked);
+  $('tRec').disabled = e.target.checked;
+};
+$('tLimit').onchange = e => $('tUntil').classList.toggle('hide', !e.target.checked);
+
+$('saveTx').onclick = () => {
+  const name = $('tName').value.trim(), sum = parseFloat($('tSum').value);
+  if (!name || !(sum > 0)) { alert('Введите название и сумму'); return; }
+  const loan = $('tLoan').checked, limit = loan && $('tLimit').checked;
+  if (limit && !$('tUntil').value) { alert('Укажите срок займа'); return; }
+  S.tx.push({
+    id: Date.now(), name, sum,
+    group: $('tGroup').value.trim(),
+    date: $('date').value || iso(new Date()),
+    rec: loan ? '' : $('tRec').value,
+    saved: $('tSaved').checked,
+    loan, until: limit ? $('tUntil').value : ''
+  });
+  save();
+  ['tName', 'tSum', 'tGroup', 'tUntil'].forEach(i => $(i).value = '');
+  $('tRec').value = ''; $('tSaved').checked = $('tLoan').checked = $('tLimit').checked = false;
+  $('loanBox').classList.add('hide'); $('tUntil').classList.add('hide'); $('tRec').disabled = false;
+  $('form').classList.add('hide');
+  render();
+};
+
+// ---------- БИЗНЕС: таблицы ----------
+const TPL = {
+  'Регламент': ['№', 'Этап', 'Действие', 'Ответственный', 'Срок'],
+  'Реестр бизнес-процессов': ['№', 'Процесс', 'Владелец', 'Входы', 'Выходы', 'Периодичность'],
+  'Матрица ответственности': ['Задача', 'Исполнитель', 'Утверждает', 'Консультирует', 'Информируется']
+};
+const B = $('bBody');
+let cur = null;
+
+function viewNew() {
+  B.innerHTML = `<div class="box">
+    <select id="nType" class="w">${Object.keys(TPL).map(k => `<option>${k}</option>`).join('')}
+      <option value="__own">Собственная таблица</option></select>
+    <input id="nName" class="w" placeholder="Название таблицы">
+    <input id="nCols" class="w hide" placeholder="Столбцы через запятую">
+    <button data-act="create" class="on w">Создать</button></div>`;
+  $('nType').onchange = e => $('nCols').classList.toggle('hide', e.target.value !== '__own');
+}
+
+function viewList() {
+  B.innerHTML = S.tables.map(t =>
+    `<button class="w" data-act="open" data-id="${t.id}">${esc(t.name)}</button>`).join('')
+    || '<div class="mut">Таблиц пока нет. Нажми «Создать таблицу».</div>';
+}
+
+function edit(id) {
+  cur = S.tables.find(t => t.id == id);
+  B.innerHTML = `<h3>${esc(cur.name)}</h3><div class="wrap"><table>
+    <tr>${cur.cols.map(c => `<th>${esc(c)}</th>`).join('')}<th></th></tr>
+    ${cur.rows.map((r, i) => `<tr>${r.map((v, j) =>
+      `<td><input data-r="${i}" data-c="${j}" value="${esc(v)}"></td>`).join('')}
+      <td><button data-act="delrow" data-r="${i}">×</button></td></tr>`).join('')}
+    </table></div>
+    <div class="row"><button data-act="addrow">+ Строка</button><button data-act="done" class="on">Сохранить</button></div>
+    <div class="row"><button data-act="export">В Excel</button><button data-act="deltable">Удалить</button></div>`;
+}
+
+function create() {
+  const type = $('nType').value;
+  const cols = type === '__own' ? $('nCols').value.split(',').map(s => s.trim()).filter(Boolean) : TPL[type];
+  if (!cols.length) { alert('Укажите столбцы'); return; }
+  const t = { id: Date.now(), name: $('nName').value.trim() || (type === '__own' ? 'Таблица' : type),
+              cols, rows: [cols.map(() => '')] };
+  S.tables.push(t); save(); edit(t.id);
+}
+
+function exportT(t) {
+  const payload = JSON.stringify({ action: 'export_table', name: t.name, cols: t.cols, rows: t.rows });
+  if (tg && tg.initData && tg.sendData) {                // внутри Telegram: отдаём таблицу боту, он сделает .xlsx
+    if (new Blob([payload]).size > 4000) { alert('Таблица слишком большая для отправки (лимит 4 КБ)'); return; }
+    tg.sendData(payload);
+  } else {                                               // в обычном браузере (для проверки): скачиваем CSV
+    const csv = [t.cols, ...t.rows].map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(';')).join('\n');
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
+    a.download = t.name + '.csv'; a.click();
+  }
+}
+
+B.onclick = e => {
+  const a = e.target.dataset.act; if (!a) return;
+  if (a === 'create') create();
+  else if (a === 'open') edit(e.target.dataset.id);
+  else if (a === 'addrow') { cur.rows.push(cur.cols.map(() => '')); save(); edit(cur.id); }
+  else if (a === 'delrow') { cur.rows.splice(+e.target.dataset.r, 1); save(); edit(cur.id); }
+  else if (a === 'export') exportT(cur);
+  else if (a === 'done') viewList();
+  else if (a === 'deltable' && confirm('Удалить таблицу?')) { S.tables = S.tables.filter(t => t !== cur); save(); viewList(); }
+};
+B.oninput = e => {
+  if (e.target.dataset.c === undefined) return;
+  cur.rows[+e.target.dataset.r][+e.target.dataset.c] = e.target.value; save();
+};
+$('bNew').onclick = viewNew;
+$('bList').onclick = viewList;
+
+// ---------- старт ----------
+$('date').value = iso(new Date());
+$('startDay').value = S.startDay;
+render();
+viewList();
+</script>
+</body>
+</html>
