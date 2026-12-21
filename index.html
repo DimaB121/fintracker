@@ -93,37 +93,37 @@ td button{border:0;padding:8px}
 </div>
 
 <script>
-const tg = window.Telegram && Telegram.WebApp;
+const tg = window.Telegram?.WebApp;
 if (tg) { tg.ready(); tg.expand(); }
 
 const $ = id => document.getElementById(id);
 const esc = s => String(s).replace(/[&<>"]/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const money = n => Math.round(n * 100) / 100 + ' ₽';
-const iso = d => d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0') + '-' + String(d.getDate()).padStart(2, '0');
-const parse = s => new Date(s + 'T00:00:00');
+const money = n => `${Math.round(n * 100) / 100} ₽`;
+const iso = d => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+const parse = s => new Date(`${s}T00:00:00`);
 const fmt = d => d.toLocaleDateString('ru-RU');
 
 // ---------- хранилище (пока в памяти телефона, потом заменим на SQLite) ----------
 let S;
-try { S = JSON.parse(localStorage.getItem('ft')); } catch (e) {}
-S = S || { tx: [], tables: [], startDay: 1 };
-const save = () => { try { localStorage.setItem('ft', JSON.stringify(S)); } catch (e) {} };
+try { S = JSON.parse(localStorage.getItem('ft')); } catch {}
+S ??= { tx: [], tables: [], startDay: 1 };
+const save = () => { try { localStorage.setItem('ft', JSON.stringify(S)); } catch {} };
 
 // ---------- переключение Дом / Бизнес ----------
-function tab(home) {
+const tab = (home) => {
   $('home').classList.toggle('hide', !home);
   $('biz').classList.toggle('hide', home);
   $('mHome').classList.toggle('on', home);
   $('mBiz').classList.toggle('on', !home);
-}
-$('mHome').onclick = () => tab(true);
-$('mBiz').onclick = () => tab(false);
+};
+$('mHome').addEventListener('click', () => tab(true));
+$('mBiz').addEventListener('click', () => tab(false));
 
 // ---------- ДОМ: периоды ----------
 let P = 'day';
 
 // границы выбранного периода [начало, конец]
-function range(p, s) {
+const range = (p, s) => {
   const d = parse(s), y = d.getFullYear(), m = d.getMonth();
   if (p === 'day') return [d, d];
   if (p === 'year') return [new Date(y, 0, 1), new Date(y, 11, 31)];
@@ -131,10 +131,10 @@ function range(p, s) {
   const a = new Date(y, d.getDate() >= k ? m : m - 1, k);
   const b = new Date(a.getFullYear(), a.getMonth() + 1, k - 1);
   return [a, b];
-}
+};
 
 // все даты, когда транзакция t сработала внутри [a, b]
-function occ(t, a, b) {
+const occ = (t, a, b) => {
   const start = parse(t.date), r = [];
   const rec = t.loan ? 'month' : t.rec;                  // займ = ежемесячный платёж
   if (!rec) { if (start >= a && start <= b) r.push(start); return r; }
@@ -149,10 +149,10 @@ function occ(t, a, b) {
     if (d >= a) r.push(d);
   }
   return r;
-}
+};
 
 // средний расход: сумма по всем периодам, где были траты / число таких периодов
-function avg(p) {
+const avg = (p) => {
   const today = new Date(); today.setHours(0, 0, 0, 0);
   const sums = {};
   S.tx.filter(t => !t.saved).forEach(t => occ(t, new Date(2000, 0, 1), today).forEach(d => {
@@ -161,9 +161,9 @@ function avg(p) {
   }));
   const v = Object.values(sums);
   return v.length ? v.reduce((x, y) => x + y, 0) / v.length : 0;
-}
+};
 
-function render() {
+const render = () => {
   const s = $('date').value || iso(new Date());
   const [a, b] = range(P, s);
   const items = [], savedItems = [];
@@ -172,10 +172,10 @@ function render() {
   const saved = savedItems.reduce((x, i) => x + i.t.sum, 0);
   const nm = { day: 'день', month: 'месяц', year: 'год' }[P];
 
-  $('sumRange').textContent = P === 'day' ? fmt(a) : fmt(a) + ' — ' + fmt(b);
-  $('sumTotal').textContent = 'Расходы за ' + nm + ': ' + money(total);
-  $('sumAvg').textContent = 'Средний расход за ' + nm + ': ' + money(avg(P));
-  $('sumSaved').textContent = 'Из отложенных денег: ' + money(saved);
+  $('sumRange').textContent = P === 'day' ? fmt(a) : `${fmt(a)} — ${fmt(b)}`;
+  $('sumTotal').textContent = `Расходы за ${nm}: ${money(total)}`;
+  $('sumAvg').textContent = `Средний расход за ${nm}: ${money(avg(P))}`;
+  $('sumSaved').textContent = `Из отложенных денег: ${money(saved)}`;
 
   const g = {};
   items.forEach(i => { const k = i.t.group || 'Без группы'; g[k] = (g[k] || 0) + i.t.sum; });
@@ -191,34 +191,34 @@ function render() {
 
   $('groupsList').innerHTML = [...new Set(S.tx.map(t => t.group).filter(Boolean))]
     .map(x => `<option value="${esc(x)}">`).join('');
-}
+};
 
-$('pTabs').onclick = e => {
+$('pTabs').addEventListener('click', e => {
   if (!e.target.dataset.p) return;
   P = e.target.dataset.p;
   [...$('pTabs').children].forEach(b => b.classList.toggle('on', b === e.target));
   $('startDay').classList.toggle('hide', P !== 'month');
   render();
-};
-$('date').onchange = render;
-$('startDay').onchange = e => {
+});
+$('date').addEventListener('change', render);
+$('startDay').addEventListener('change', e => {
   S.startDay = Math.min(28, Math.max(1, +e.target.value || 1));
   e.target.value = S.startDay; save(); render();
-};
-$('list').onclick = e => {
+});
+$('list').addEventListener('click', e => {
   const id = e.target.dataset.del;
   if (id && confirm('Удалить трату?')) { S.tx = S.tx.filter(t => t.id != id); save(); render(); }
-};
+});
 
 // ---------- ДОМ: форма добавления транзакции ----------
-$('addBtn').onclick = () => $('form').classList.toggle('hide');
-$('tLoan').onchange = e => {
+$('addBtn').addEventListener('click', () => $('form').classList.toggle('hide'));
+$('tLoan').addEventListener('change', e => {
   $('loanBox').classList.toggle('hide', !e.target.checked);
   $('tRec').disabled = e.target.checked;
-};
-$('tLimit').onchange = e => $('tUntil').classList.toggle('hide', !e.target.checked);
+});
+$('tLimit').addEventListener('change', e => $('tUntil').classList.toggle('hide', !e.target.checked));
 
-$('saveTx').onclick = () => {
+$('saveTx').addEventListener('click', () => {
   const name = $('tName').value.trim(), sum = parseFloat($('tSum').value);
   if (!name || !(sum > 0)) { alert('Введите название и сумму'); return; }
   const loan = $('tLoan').checked, limit = loan && $('tLimit').checked;
@@ -237,7 +237,7 @@ $('saveTx').onclick = () => {
   $('loanBox').classList.add('hide'); $('tUntil').classList.add('hide'); $('tRec').disabled = false;
   $('form').classList.add('hide');
   render();
-};
+});
 
 // ---------- БИЗНЕС: таблицы ----------
 const TPL = {
@@ -248,23 +248,23 @@ const TPL = {
 const B = $('bBody');
 let cur = null;
 
-function viewNew() {
+const viewNew = () => {
   B.innerHTML = `<div class="box">
     <select id="nType" class="w">${Object.keys(TPL).map(k => `<option>${k}</option>`).join('')}
       <option value="__own">Собственная таблица</option></select>
     <input id="nName" class="w" placeholder="Название таблицы">
     <input id="nCols" class="w hide" placeholder="Столбцы через запятую">
     <button data-act="create" class="on w">Создать</button></div>`;
-  $('nType').onchange = e => $('nCols').classList.toggle('hide', e.target.value !== '__own');
-}
+  $('nType').addEventListener('change', e => $('nCols').classList.toggle('hide', e.target.value !== '__own'));
+};
 
-function viewList() {
+const viewList = () => {
   B.innerHTML = S.tables.map(t =>
     `<button class="w" data-act="open" data-id="${t.id}">${esc(t.name)}</button>`).join('')
     || '<div class="mut">Таблиц пока нет. Нажми «Создать таблицу».</div>';
-}
+};
 
-function edit(id) {
+const edit = (id) => {
   cur = S.tables.find(t => t.id == id);
   B.innerHTML = `<h3>${esc(cur.name)}</h3><div class="wrap"><table>
     <tr>${cur.cols.map(c => `<th>${esc(c)}</th>`).join('')}<th></th></tr>
@@ -274,31 +274,31 @@ function edit(id) {
     </table></div>
     <div class="row"><button data-act="addrow">+ Строка</button><button data-act="done" class="on">Сохранить</button></div>
     <div class="row"><button data-act="export">В Excel</button><button data-act="deltable">Удалить</button></div>`;
-}
+};
 
-function create() {
+const create = () => {
   const type = $('nType').value;
   const cols = type === '__own' ? $('nCols').value.split(',').map(s => s.trim()).filter(Boolean) : TPL[type];
   if (!cols.length) { alert('Укажите столбцы'); return; }
   const t = { id: Date.now(), name: $('nName').value.trim() || (type === '__own' ? 'Таблица' : type),
               cols, rows: [cols.map(() => '')] };
   S.tables.push(t); save(); edit(t.id);
-}
+};
 
-function exportT(t) {
+const exportT = (t) => {
   const payload = JSON.stringify({ action: 'export_table', name: t.name, cols: t.cols, rows: t.rows });
-  if (tg && tg.initData && tg.sendData) {                // внутри Telegram: отдаём таблицу боту, он сделает .xlsx
+  if (tg?.sendData && tg.platform !== 'unknown') {  // внутри Telegram: отдаём таблицу боту, он сделает .xlsx
     if (new Blob([payload]).size > 4000) { alert('Таблица слишком большая для отправки (лимит 4 КБ)'); return; }
     tg.sendData(payload);
   } else {                                               // в обычном браузере (для проверки): скачиваем CSV
-    const csv = [t.cols, ...t.rows].map(r => r.map(c => '"' + String(c).replace(/"/g, '""') + '"').join(';')).join('\n');
+    const csv = [t.cols, ...t.rows].map(r => r.map(c => `"${String(c).replace(/"/g, '""')}"`).join(';')).join('\n');
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob(['\ufeff' + csv], { type: 'text/csv' }));
-    a.download = t.name + '.csv'; a.click();
+    a.href = URL.createObjectURL(new Blob([`\ufeff${csv}`], { type: 'text/csv' }));
+    a.download = `${t.name}.csv`; a.click();
   }
-}
+};
 
-B.onclick = e => {
+B.addEventListener('click', e => {
   const a = e.target.dataset.act; if (!a) return;
   if (a === 'create') create();
   else if (a === 'open') edit(e.target.dataset.id);
@@ -307,13 +307,13 @@ B.onclick = e => {
   else if (a === 'export') exportT(cur);
   else if (a === 'done') viewList();
   else if (a === 'deltable' && confirm('Удалить таблицу?')) { S.tables = S.tables.filter(t => t !== cur); save(); viewList(); }
-};
-B.oninput = e => {
+});
+B.addEventListener('input', e => {
   if (e.target.dataset.c === undefined) return;
   cur.rows[+e.target.dataset.r][+e.target.dataset.c] = e.target.value; save();
-};
-$('bNew').onclick = viewNew;
-$('bList').onclick = viewList;
+});
+$('bNew').addEventListener('click', viewNew);
+$('bList').addEventListener('click', viewList);
 
 // ---------- старт ----------
 $('date').value = iso(new Date());
